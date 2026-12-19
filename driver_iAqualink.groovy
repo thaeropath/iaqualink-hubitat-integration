@@ -352,38 +352,64 @@ def doLogin() {
 
     infoLog("Logging into iAqualink service...")
 
-    def success = true
-    httpPost(params) { response ->
-        if (response?.status != 200) {
-            errorLog("Login request failed (HTTP ${response?.status})")
-            success = false
-            return
+    try {
+        // Hubitat throws HttpResponseException for any non-2xx status
+        httpPost(params) { response ->
+            state.session_id = response.data.session_id
+            state.auth_token = response.data.authentication_token
+            state.user_id = response.data.id
+            state.auth_time = now()
         }
-
-        state.session_id = response.data.session_id
-        state.auth_token = response.data.authentication_token
-        state.user_id = response.data.id
-        state.auth_time = now()
-        infoLog("Successfully logged in.")
+    } catch (groovyx.net.http.HttpResponseException e) {
+        errorLog("Login request failed (HTTP ${e.statusCode}): ${e.message}")
+        return false
+    } catch (Exception e) {
+        errorLog("Login request failed: ${e.message}")
+        return false
     }
-    return success
+    infoLog("Successfully logged in.")
+    return true
 }
 
-def doGetRequest(String desc, String url) {
-    def params = [ uri: url ]
-
-    def result = null
-    httpGet(params) { response ->
-        if (response?.status != 200) {
-            errorLog("${desc} failed (HTTP ${response?.status})")
-            return
+// Returns the parsed response data, or null if the request failed.
+// Hubitat throws HttpResponseException for any non-2xx status, so failures are handled here
+// rather than propagating to callers (e.g. child device commands). Server errors (5xx) and
+// network errors are transient on the iAqualink side, so they are retried once.
+def doGetRequest(String desc, String url, int attempts = 2) {
+    for (int attempt = 1; attempt <= attempts; attempt++) {
+        String failure
+        try {
+            def result = null
+            httpGet([ uri: url ]) { response -> result = response.data }
+            return result
+        } catch (groovyx.net.http.HttpResponseException e) {
+            Integer status = e.statusCode
+            if (status == 401 || status == 403) {
+                state.auth_time = 0 // session rejected; force a fresh login on the next request
+                errorLog("${desc} failed (HTTP ${status}); will log in again on the next request.")
+                return null
+            }
+            if (status < 500) {
+                errorLog("${desc} failed (HTTP ${status}): ${e.message}")
+                return null
+            }
+            failure = "HTTP ${status}: ${e.message}"
+        } catch (Exception e) {
+            failure = e.message
         }
-        result = response.data
+
+        if (attempt < attempts) {
+            warnLog("${desc} failed (${failure}), retrying...")
+            pauseExecution(2000)
+        } else {
+            errorLog("${desc} failed after ${attempts} attempts (${failure}).")
+        }
     }
-    return result
+    return null
 }
 
 def doCommand(String desc, String command, LinkedHashMap<String, String> args = []) {
+    if (!ensureLogin()) return null
     def url = "https://p-api.iaqualink.net/v1/mobile/session.json?actionID=command&command=${command}&serial=${state.serial_number}&sessionID=${state.session_id}"
     if (args.size() > 0) {
         ArrayList params = []
@@ -398,6 +424,10 @@ def getSerialNumber() {
     infoLog("Fetching Serial Number for device #${settings.deviceIndex} on the account...")
 
     def response = doGetRequest("Fetching serial number", "https://r-api.iaqualink.net/devices.json?api_key=EOOEMOW4YR6QNB07&authentication_token=${state.auth_token}&user_id=${state.user_id}")
+    if (response == null) {
+        state.auth_time = 0 // login is incomplete without a serial number; retry it next time
+        return false
+    }
     if (settings.deviceIndex >= response.size()) {
         errorLog("Configured Device Index exceeds number of devices on the account.")
         return false

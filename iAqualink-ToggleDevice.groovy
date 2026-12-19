@@ -106,7 +106,7 @@ void on() {
     if (device.currentValue('switch') == 'off') {
         def msg ="Turning On ${device.name}"
         infoLog(msg)
-        parent.doCommand(msg, state.command)
+        if (parent.doCommand(msg, state.command) == null) return // command failed; leave state unchanged
         sendEvent(name: "switch", value: "on")
         parent.sendEvent(name: state.parentAttr, value: "on")
     } else {
@@ -118,7 +118,7 @@ void off() {
     if (device.currentValue('switch') == 'on') {
         def msg ="Turning Off ${device.name}"
         infoLog(msg)
-        parent.doCommand(msg, state.command)
+        if (parent.doCommand(msg, state.command) == null) return // command failed; leave state unchanged
         sendEvent(name: "switch", value: "off")
         parent.sendEvent(name: state.parentAttr, value: "off")
     } else {

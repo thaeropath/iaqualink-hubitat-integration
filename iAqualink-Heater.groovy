@@ -150,7 +150,7 @@ void heat() {
     }
     def msg = "Enabling ${device.name}"
     infoLog(msg)
-    parent.doCommand(msg, "set_${state.heaterType}_heater")
+    if (parent.doCommand(msg, "set_${state.heaterType}_heater") == null) return // command failed; leave state unchanged
     sendEvent(name: 'thermostatMode', value: "heat")
     if ((device.currentValue("temperature") as Integer) < (device.currentValue("heatingSetpoint") as Integer)) {
         sendEvent(name: "thermostatOperatingState", value: "heating")
@@ -169,7 +169,7 @@ void off() {
     }
     def msg = "Disabling ${device.name}"
     infoLog(msg)
-    parent.doCommand(msg, "set_${state.heaterType}_heater")
+    if (parent.doCommand(msg, "set_${state.heaterType}_heater") == null) return // command failed; leave state unchanged
     sendEvent(name: 'thermostatMode', value: "off")
     sendEvent(name: "thermostatOperatingState", value: "idle")
     parent.updateAttribute(name: "${state.heaterType}_heater", value: "off")
@@ -187,7 +187,7 @@ Integer convertTemperatureForDevice(Integer temperature) {
 void setHeatingSetpoint(temperature) {
     def msg = "Setting Heating Target to ${temperature} degrees for ${device.name}"
     infoLog(msg)
-    parent.doCommand(msg, "set_temps", [("${state.tempVar}" as String): convertTemperatureForDevice(temperature as Integer) as String])
+    if (parent.doCommand(msg, "set_temps", [("${state.tempVar}" as String): convertTemperatureForDevice(temperature as Integer) as String]) == null) return // command failed; leave state unchanged
     sendEvent(name: "heatingSetpoint", value: temperature as Integer, unit: state.tempScale)
     parent.updateAttribute(name: "${state.heaterType}_set_point", value: temperature as String, unit: state.tempScale)
 }
