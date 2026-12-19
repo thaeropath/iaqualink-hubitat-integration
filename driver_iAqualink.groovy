@@ -3,7 +3,7 @@ metadata {
             name: "iAqualink",
             namespace: "iAqualink",
             author: "Vyrolan Google Sheet Integration by Thaeropath",
-            importUrl: "https://raw.githubusercontent.com/thaeropath/iaqualink/main/driver_iAqualink.groovy"
+            importUrl: "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/driver_iAqualink.groovy"
     ) {
         capability "Initialize"
         capability "Refresh"

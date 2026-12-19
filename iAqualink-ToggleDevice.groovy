@@ -3,7 +3,7 @@ metadata {
             name: "iAqualink ToggleDevice",
             namespace: "iAqualink",
             author: "Vyrolan",
-            importUrl: "https://raw.githubusercontent.com/Vyrolan/iAqualink-Hubitat/main/iAqualink-ToggleDevice.groovy"
+            importUrl: "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-ToggleDevice.groovy"
     ) {
         capability "Switch"
         capability "Refresh"
