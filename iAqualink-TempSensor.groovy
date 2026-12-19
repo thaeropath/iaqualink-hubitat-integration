@@ -3,7 +3,7 @@ metadata {
             name: "iAqualink TempSensor",
             namespace: "iAqualink",
             author: "Vyrolan",
-            importUrl: "https://raw.githubusercontent.com/Vyrolan/iAqualink-Hubitat/main/iAqualink-TempSensor.groovy"
+            importUrl: "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-TempSensor.groovy"
     ) {
         capability "TemperatureMeasurement"
         capability "Refresh"

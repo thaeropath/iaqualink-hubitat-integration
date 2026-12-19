@@ -1,0 +1,46 @@
+{
+  "packageName": "iAqualink",
+  "author": "Thaeropath (based on Vyrolan's iAqualink-Hubitat)",
+  "version": "1.0.0",
+  "minimumHEVersion": "2.1.9",
+  "dateReleased": "2026-12-19",
+  "documentationLink": "https://github.com/thaeropath/iaqualink-hubitat-integration#readme",
+  "releaseNotes": "First Hubitat Package Manager release. Handles iAqualink server errors (e.g. 502 Bad Gateway) gracefully with one retry instead of throwing from device commands.",
+  "drivers": [
+    {
+      "id": "0cd629de-dc93-4dce-bab8-01800f708071",
+      "name": "iAqualink",
+      "namespace": "iAqualink",
+      "location": "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/driver_iAqualink.groovy",
+      "required": true
+    },
+    {
+      "id": "38d1b4d4-4908-4377-97b9-6bc00c4fcdd6",
+      "name": "iAqualink ToggleDevice",
+      "namespace": "iAqualink",
+      "location": "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-ToggleDevice.groovy",
+      "required": true
+    },
+    {
+      "id": "c93f3d13-061b-47a3-add4-a709754dc690",
+      "name": "iAqualink ColorLight",
+      "namespace": "iAqualink",
+      "location": "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-ColorLight.groovy",
+      "required": true
+    },
+    {
+      "id": "5a8a8bdc-bac2-4ee9-995b-06cd94ff2418",
+      "name": "iAqualink Heater",
+      "namespace": "iAqualink",
+      "location": "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-Heater.groovy",
+      "required": true
+    },
+    {
+      "id": "5760143a-e97e-47ff-b170-9e7a2cacf974",
+      "name": "iAqualink TempSensor",
+      "namespace": "iAqualink",
+      "location": "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-TempSensor.groovy",
+      "required": true
+    }
+  ]
+}

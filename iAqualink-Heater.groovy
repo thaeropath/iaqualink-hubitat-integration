@@ -3,7 +3,7 @@ metadata {
             name: "iAqualink Heater",
             namespace: "iAqualink",
             author: "Vyrolan",
-            importUrl: "https://raw.githubusercontent.com/Vyrolan/iAqualink-Hubitat/main/iAqualink-Heater.groovy"
+            importUrl: "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-Heater.groovy"
     ) {
         capability "TemperatureMeasurement"
         capability "Refresh"
