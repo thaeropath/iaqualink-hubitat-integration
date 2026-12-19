@@ -60,6 +60,15 @@ metadata {
         attribute "pool_salinity", "string"
         attribute "orp", "string"
         attribute "ph", "string"
+
+        attribute "swc_pool_output", "number"
+        attribute "swc_spa_output", "number"
+        attribute "cloud_cover", "number"
+        attribute "weather_condition", "enum", [ "sunny", "cloudy" ]
+
+        command "setSaltOutput", [[name: "percent", type: "NUMBER", description: "Pool salt cell output (0-100%)"]]
+        command "setWeatherCondition", [[name: "condition", type: "ENUM", constraints: [ "auto", "sunny", "cloudy" ],
+                                         description: "Override the weather used for salt cell automation ('auto' resumes Open-Meteo)"]]
     }
 
     preferences {
@@ -241,6 +250,45 @@ metadata {
                     defaultValue: true
             )
         }
+        section("Salt Cell Weather Automation:") {
+            input(
+                    name: "swcWeatherEnabled",
+                    type: "bool",
+                    title: "Enable Weather-Based Salt Cell Output",
+                    description: "Each update cycle, set the pool salt cell output based on current cloud cover at the hub's location (from Open-Meteo).",
+                    defaultValue: false
+            )
+            input(
+                    name: "swcSunnyOutput",
+                    type: "number",
+                    title: "Sunny Weather Output (%)",
+                    range: "0..100",
+                    defaultValue: 60
+            )
+            input(
+                    name: "swcCloudyOutput",
+                    type: "number",
+                    title: "Cloudy Weather Output (%)",
+                    range: "0..100",
+                    defaultValue: 30
+            )
+            input(
+                    name: "swcCloudThreshold",
+                    type: "number",
+                    title: "Cloudy Threshold (% Cloud Cover)",
+                    description: "Cloud cover at or above this is cloudy. Must drop 10 points below it to switch back to sunny, to avoid flapping.",
+                    range: "0..100",
+                    defaultValue: 60
+            )
+            input(
+                    name: "swcCloudyDelayHours",
+                    type: "number",
+                    title: "Cloudy Delay (Hours)",
+                    description: "How long it must stay cloudy before output is reduced (0 = immediate). Returning to sunny is always immediate.",
+                    range: "0..24",
+                    defaultValue: 0
+            )
+        }
     }
 }
 
@@ -352,38 +400,64 @@ def doLogin() {
 
     infoLog("Logging into iAqualink service...")
 
-    def success = true
-    httpPost(params) { response ->
-        if (response?.status != 200) {
-            errorLog("Login request failed (HTTP ${response?.status})")
-            success = false
-            return
+    try {
+        // Hubitat throws HttpResponseException for any non-2xx status
+        httpPost(params) { response ->
+            state.session_id = response.data.session_id
+            state.auth_token = response.data.authentication_token
+            state.user_id = response.data.id
+            state.auth_time = now()
         }
-
-        state.session_id = response.data.session_id
-        state.auth_token = response.data.authentication_token
-        state.user_id = response.data.id
-        state.auth_time = now()
-        infoLog("Successfully logged in.")
+    } catch (groovyx.net.http.HttpResponseException e) {
+        errorLog("Login request failed (HTTP ${e.statusCode}): ${e.message}")
+        return false
+    } catch (Exception e) {
+        errorLog("Login request failed: ${e.message}")
+        return false
     }
-    return success
+    infoLog("Successfully logged in.")
+    return true
 }
 
-def doGetRequest(String desc, String url) {
-    def params = [ uri: url ]
-
-    def result = null
-    httpGet(params) { response ->
-        if (response?.status != 200) {
-            errorLog("${desc} failed (HTTP ${response?.status})")
-            return
+// Returns the parsed response data, or null if the request failed.
+// Hubitat throws HttpResponseException for any non-2xx status, so failures are handled here
+// rather than propagating to callers (e.g. child device commands). Server errors (5xx) and
+// network errors are transient on the iAqualink side, so they are retried once.
+def doGetRequest(String desc, String url, int attempts = 2) {
+    for (int attempt = 1; attempt <= attempts; attempt++) {
+        String failure
+        try {
+            def result = null
+            httpGet([ uri: url ]) { response -> result = response.data }
+            return result
+        } catch (groovyx.net.http.HttpResponseException e) {
+            Integer status = e.statusCode
+            if (status == 401 || status == 403) {
+                state.auth_time = 0 // session rejected; force a fresh login on the next request
+                errorLog("${desc} failed (HTTP ${status}); will log in again on the next request.")
+                return null
+            }
+            if (status < 500) {
+                errorLog("${desc} failed (HTTP ${status}): ${e.message}")
+                return null
+            }
+            failure = "HTTP ${status}: ${e.message}"
+        } catch (Exception e) {
+            failure = e.message
         }
-        result = response.data
+
+        if (attempt < attempts) {
+            warnLog("${desc} failed (${failure}), retrying...")
+            pauseExecution(2000)
+        } else {
+            errorLog("${desc} failed after ${attempts} attempts (${failure}).")
+        }
     }
-    return result
+    return null
 }
 
 def doCommand(String desc, String command, LinkedHashMap<String, String> args = []) {
+    if (!ensureLogin()) return null
     def url = "https://p-api.iaqualink.net/v1/mobile/session.json?actionID=command&command=${command}&serial=${state.serial_number}&sessionID=${state.session_id}"
     if (args.size() > 0) {
         ArrayList params = []
@@ -398,6 +472,10 @@ def getSerialNumber() {
     infoLog("Fetching Serial Number for device #${settings.deviceIndex} on the account...")
 
     def response = doGetRequest("Fetching serial number", "https://r-api.iaqualink.net/devices.json?api_key=EOOEMOW4YR6QNB07&authentication_token=${state.auth_token}&user_id=${state.user_id}")
+    if (response == null) {
+        state.auth_time = 0 // login is incomplete without a serial number; retry it next time
+        return false
+    }
     if (settings.deviceIndex >= response.size()) {
         errorLog("Configured Device Index exceeds number of devices on the account.")
         return false
@@ -633,6 +711,139 @@ void logTempsToGoogleSheets(Integer poolTemp, Integer spaTemp, String scale, Str
     }
 }
 
+/*
+ * Salt cell (SWC) control. get_swc_config is used by other open-source iAqualink tools,
+ * but set_swc_config is not publicly documented, so its response is logged and the
+ * output is re-read afterwards to confirm the controller actually accepted it.
+ */
+Integer clampPercent(value) {
+    return Math.max(0, Math.min(100, value as Integer))
+}
+
+def getSaltCellConfig() {
+    if (!ensureLogin()) return null
+    def response = doCommand("Fetching salt cell config", "get_swc_config")
+    debugLog("get_swc_config response: ${response}")
+    if (response?.poolSWCSP == null) {
+        warnLog("Salt cell output not available (is a salt chlorinator connected?). Response: ${response}")
+        return null
+    }
+    sendEvent(name: "swc_pool_output", value: response.poolSWCSP as Integer, unit: "%")
+    if (response.spaSWCSP != null)
+        sendEvent(name: "swc_spa_output", value: response.spaSWCSP as Integer, unit: "%")
+    return response
+}
+
+void writeSaltOutput(Integer target, config) {
+    LinkedHashMap args = [poolSWCSP: target as String]
+    if (config.spaSWCSP != null)
+        args.spaSWCSP = config.spaSWCSP as String // send spa output back unchanged
+
+    infoLog("Setting pool salt cell output to ${target}% (currently ${config.poolSWCSP}%).")
+    try {
+        def response = doCommand("Setting salt cell output", "set_swc_config", args)
+        infoLog("set_swc_config response: ${response}")
+    } catch (Exception e) {
+        errorLog("Setting salt cell output failed: ${e.message}")
+        return
+    }
+
+    def after = getSaltCellConfig()
+    if (after != null && (after.poolSWCSP as Integer) != target)
+        warnLog("Salt cell output reads ${after.poolSWCSP}% after requesting ${target}%. The set_swc_config command may not be supported by this system.")
+}
+
+// [Command] Manually set the pool salt cell output
+void setSaltOutput(percent) {
+    if (percent == null) return
+    def config = getSaltCellConfig()
+    if (config != null)
+        writeSaltOutput(clampPercent(percent), config)
+}
+
+// [Command] Override the weather used by salt cell automation ("auto" resumes Open-Meteo)
+void setWeatherCondition(String condition) {
+    if (condition == "auto")
+        state.remove("weatherOverride")
+    else
+        state.weatherOverride = condition
+    infoLog("Salt cell weather set to '${condition}'.")
+
+    if (settings.swcWeatherEnabled)
+        updateSaltCellAutomation()
+    else
+        warnLog("Weather-Based Salt Cell Output is disabled in preferences; the override will apply once it is enabled.")
+}
+
+String getWeatherCondition() {
+    if (state.weatherOverride)
+        return state.weatherOverride
+
+    def params = [
+            uri        : "https://api.open-meteo.com/v1/forecast",
+            query      : [latitude: location.latitude, longitude: location.longitude, current: "cloud_cover"],
+            contentType: "application/json"
+    ]
+    def current = null
+    httpGet(params) { response -> current = response.data?.current }
+    if (current?.cloud_cover == null) {
+        warnLog("Open-Meteo returned no cloud cover; leaving salt cell output unchanged.")
+        return null
+    }
+
+    Integer cover = current.cloud_cover as Integer
+    sendEvent(name: "cloud_cover", value: cover, unit: "%")
+
+    // Hysteresis: once cloudy, cover must drop 10 points below the threshold to count as sunny again
+    Integer threshold = (settings.swcCloudThreshold != null ? settings.swcCloudThreshold : 60) as Integer
+    boolean wasCloudy = state.rawWeather == "cloudy"
+    String raw = (cover >= threshold || (wasCloudy && cover >= threshold - 10)) ? "cloudy" : "sunny"
+    state.rawWeather = raw
+    return applyCloudyDelay(raw)
+}
+
+// Only report cloudy once it has stayed cloudy for the configured delay; sunny applies immediately
+String applyCloudyDelay(String raw) {
+    if (raw == "sunny") {
+        state.remove("cloudySince")
+        return "sunny"
+    }
+    if (!state.cloudySince)
+        state.cloudySince = now()
+
+    def hours = settings.swcCloudyDelayHours != null ? settings.swcCloudyDelayHours : 0
+    long delayMs = (hours as BigDecimal) * 60 * 60 * 1000
+    long cloudyMs = now() - (state.cloudySince as Long)
+    if (cloudyMs >= delayMs)
+        return "cloudy"
+
+    debugLog("Cloudy for ${(cloudyMs / 60000) as Integer} min; waiting ${hours} h before reducing salt cell output.")
+    return "sunny"
+}
+
+void updateSaltCellAutomation() {
+    String condition = getWeatherCondition()
+    if (!condition) return
+    sendEvent(name: "weather_condition", value: condition)
+
+    def config = getSaltCellConfig()
+    if (config == null) return
+
+    String boost = (config.boostStatus ?: "") as String
+    if (!(boost.toLowerCase() in [ "", "0", "off", "false" ])) {
+        debugLog("Salt cell boost is active (boostStatus=${boost}); leaving output unchanged.")
+        return
+    }
+
+    def output = (condition == "sunny") ? settings.swcSunnyOutput : settings.swcCloudyOutput
+    Integer target = clampPercent(output != null ? output : (condition == "sunny" ? 60 : 30))
+    if ((config.poolSWCSP as Integer) == target) {
+        debugLog("Salt cell output already ${target}% for ${condition} weather.")
+        return
+    }
+    writeSaltOutput(target, config)
+}
+
 void updateStates() {
     if (!ensureLogin()) {
         errorLog("Unable to update device states due to failed login.")
@@ -726,4 +937,12 @@ void updateStates() {
         updateChildHeater("PoolHeater", poolHeaterState, freezeProtect, currentPoolTemp, targetPoolTemp, tempScale, iaqualinkTempScale)
     if (settings.spaHeater)
         updateChildHeater("SpaHeater", spaHeaterState, freezeProtect, currentSpaTemp, targetSpaTemp, tempScale, iaqualinkTempScale)
+
+    if (settings.swcWeatherEnabled) {
+        try {
+            updateSaltCellAutomation()
+        } catch (Exception e) {
+            errorLog("Salt cell weather automation failed: ${e.message}")
+        }
+    }
 }

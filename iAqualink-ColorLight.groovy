@@ -115,9 +115,10 @@ void SetColor(String Color) {
         return // setting the "on" color to off would just lead to confusion
     }
 
-    infoLog("Setting Color of ${device.name} to ${Color} and turning on")
+    def msg = "Setting Color of ${device.name} to ${Color} and turning on"
+    infoLog(msg)
     device.updateSetting("color", [value: Color, type: "string"])
-    parent.doCommand(msg, "set_light", ["aux": state.auxNumber, "light": Color])
+    if (parent.doCommand(msg, "set_light", ["aux": state.auxNumber, "light": Color]) == null) return // command failed; leave state unchanged
     sendEvent(name: "switch", value: "on")
     parent.sendEvent(name: "aux${state.auxNumber}", value: "on")
 }
@@ -126,7 +127,7 @@ void on() {
     if (device.currentValue('switch') == 'off') {
         def msg ="Turning On ${device.name} with Color ${settings.color}"
         infoLog(msg)
-        parent.doCommand(msg, "set_light", ["aux": state.auxNumber, "light": settings.color])
+        if (parent.doCommand(msg, "set_light", ["aux": state.auxNumber, "light": settings.color]) == null) return // command failed; leave state unchanged
         sendEvent(name: "switch", value: "on")
         parent.sendEvent(name: "aux${state.auxNumber}", value: "on")
     } else {
@@ -138,7 +139,7 @@ void off() {
     if (device.currentValue('switch') == 'on') {
         def msg ="Turning Off ${device.name}"
         infoLog(msg)
-        parent.doCommand(msg, "set_light", ["aux": state.auxNumber, "light": "0"])
+        if (parent.doCommand(msg, "set_light", ["aux": state.auxNumber, "light": "0"]) == null) return // command failed; leave state unchanged
         sendEvent(name: "switch", value: "off")
         parent.sendEvent(name: "aux${state.auxNumber}", value: "off")
     } else {
