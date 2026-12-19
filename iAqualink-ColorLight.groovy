@@ -3,7 +3,7 @@ metadata {
             name: "iAqualink ColorLight",
             namespace: "iAqualink",
             author: "Vyrolan",
-            importUrl: "https://raw.githubusercontent.com/Vyrolan/iAqualink-Hubitat/main/iAqualink-ColorLight.groovy"
+            importUrl: "https://raw.githubusercontent.com/thaeropath/iaqualink-hubitat-integration/main/iAqualink-ColorLight.groovy"
     ) {
         capability "Switch"
         capability "Refresh"
